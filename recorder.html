@@ -39,7 +39,9 @@
       <h1>Settings</h1>
       <h2>Recording</h2>
       <label class="field">Microphone <select id="mic" class="opt"><option value="on">On</option><option value="off">Off</option></select></label>
+      <label class="field">Microphone to use <select id="micDev" class="opt"><option value="">System default</option></select></label>
       <label class="field">Face cam bubble <select id="cam" class="opt"><option value="off">Off</option><option value="on">On</option></select></label>
+      <label class="field">Camera to use <select id="camDev" class="opt"><option value="">System default</option></select></label>
       <h2>Mic sound</h2>
       <select id="preset" aria-label="Mic preset"></select>
       <div class="eq">
@@ -54,7 +56,7 @@
       </div>
       <label class="chk"><input type="checkbox" id="ns" class="opt" checked> Reduce background noise</label>
       <label class="chk"><input type="checkbox" id="ovl" class="opt" checked> Floating controls (a small window that stays on top of everything, including other apps)</label>
-      <p class="muted">Recordings stay in this browser until you download them. Clearing site data deletes them.</p>
+      <p class="muted">Recordings stay in this browser until you download them. Removing the extension or clearing site data deletes them.</p>
     </div>
   </section>
 </div>
@@ -62,5 +64,4 @@
   <div class="vh"><h2></h2><button id="closeview">Close</button></div>
   <video controls></video>
 </dialog>
-<script src="overlay.js"></script>
 <script type="module" src="recorder.js"></script>

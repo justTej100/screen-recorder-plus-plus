@@ -1,4 +1,4 @@
-import { getFile, root, meta, save, mp4, writer, fmt } from './shared.js';
+import { getFile, meta, save, mp4, writer, fmt, hold, removeFiles, micAudio, audioOut, syncTo } from './shared.js';
 const $ = s => document.querySelector(s), v = $('#v');
 const safe = s => s.replace(/[^\w -]+/g, '_');
 const CLS = { 'Record over': 'b-orange', 'Re-record': 'b-orange', Remove: 'b-pink' };
@@ -18,7 +18,10 @@ async function edit(m) {
   closeEditor();
   const urls = {}; for (const [k, n] of Object.entries(m.tracks)) urls[k] = URL.createObjectURL(await getFile(n));
   E = { m, urls, dur: m.dur || 1, trim: [0, m.dur || 1], mutes: [], aud: {}, vol: +$('#volume').value };
-  for (const k of ['mic', 'sys']) if (urls[k]) E.aud[k] = new Audio(urls[k]);
+  // Copies exported before 0.2.0 only have the mixed track, so use its sound as it is
+  if (!urls.mic && !urls.sys) urls.mix = urls.main;
+  $('#novoice').hidden = !!urls.mic;
+  for (const k of ['mic', 'sys', 'mix']) if (urls[k]) E.aud[k] = new Audio(urls[k]);
   v.src = urls.main; v.muted = true; $('#editor').hidden = false; muteStart = null;
   $('#title').textContent = m.title; document.title = 'Edit · ' + m.title;
   $('#micdl').hidden = !m.tracks.mic; $('#micdl').onclick = async () => save(await getFile(m.tracks.mic), safe(m.title) + ' mic.m4a');
@@ -26,7 +29,7 @@ async function edit(m) {
   E.iv = setInterval(tick, 80); render(); $('#editor').scrollIntoView();
 }
 
-const inMute = t => E.mutes.some(m => t >= m.s && t < m.e);
+const inMute = (t, mutes = E.mutes) => mutes.some(m => t >= m.s && t < m.e);
 const voStep = (t, play, mu, el, vol = 1) => {
   el.volume = vol;
   const on = play && t >= mu.s && t < mu.e;
@@ -53,9 +56,9 @@ v.onseeked = () => E && Object.values(E.aud).forEach(a => a.currentTime = v.curr
 function tick() {
   if (!E || E.exp) return;
   const t = v.currentTime, play = !v.paused;
-  for (const a of Object.values(E.aud)) if (Math.abs(a.currentTime - t) > .5) a.currentTime = t;
+  for (const a of Object.values(E.aud)) syncTo(a, t);
   if (E.aud.mic) E.aud.mic.volume = inMute(t) ? 0 : E.vol;
-  if (E.aud.sys) E.aud.sys.volume = E.vol;
+  for (const k of ['sys', 'mix']) if (E.aud[k]) E.aud[k].volume = E.vol;
   if (!E.rec) E.mutes.forEach(mu => mu.a && voStep(t, play, mu, mu.a, E.vol));
   if (E.rec && t >= E.rec.e) E.rec.stop(); else if (play && t >= E.trim[1]) v.pause();
   const h = $('#hd'); if (h) h.style.left = t / E.dur * 100 + '%';
@@ -88,7 +91,8 @@ $('#muteBtn').onclick = () => {
 
 async function recordOver(mu) {
   if (E.rec || E.exp) return;
-  let mic; try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: false, channelCount: 1, sampleRate: 48000 } }); }
+  const { settings } = await chrome.storage.local.get('settings');
+  let mic; try { mic = await navigator.mediaDevices.getUserMedia({ audio: micAudio(true, settings?.micDev) }); }
   catch (e) { return alert('Microphone unavailable: ' + e.message); }
   const r = new MediaRecorder(mic, { mimeType: mp4(true), audioBitsPerSecond: 192000 }), ch = [];
   r.ondataavailable = e => ch.push(e.data);
@@ -102,43 +106,73 @@ async function recordOver(mu) {
 }
 $('#stopvo').onclick = () => E?.rec?.stop();
 
-// Export: real-time render of trimmed video + mic (with muted ranges) + system audio + voiceovers
+// Export: real-time render of trimmed video + mic (with muted ranges) + system audio + voiceovers.
+// Voice and system audio are also saved as their own tracks, so an edited copy can be edited again.
+const once = (el, ev, act) => new Promise((ok, no) => { el.addEventListener(ev, ok, { once: true }); el.addEventListener('error', () => no(new Error('part of the recording can’t be read')), { once: true }); act?.(); });
 $('#export').onclick = async () => {
   if (!E || E.rec || E.exp) return;
   if (!mp4()) return alert('This browser can’t record MP4.');
-  const [a, b] = E.trim, { m } = E, xv = $('#xv'), xb = $('#export');
-  E.exp = true; xb.disabled = true; v.pause();
-  xv.hidden = false; xv.muted = true; xv.src = E.urls.main; await new Promise(r => xv.onloadedmetadata = r);
-  const ac = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' }), dest = ac.createMediaStreamDestination();
-  const wire = url => { const el = new Audio(url), g = ac.createGain(); ac.createMediaElementSource(el).connect(g).connect(dest); return [el, g]; };
-  const tr = [E.urls.mic, E.urls.sys].filter(Boolean).map(wire), micG = E.urls.mic ? tr[0][1] : null;
-  const vos = E.mutes.filter(x => x.vo).map(mu => [mu, wire(URL.createObjectURL(mu.vo))[0]]);
-  const id = Date.now().toString(36), name = id + '.main.mp4', w = writer(name);
-  const rc = new MediaRecorder(new MediaStream([...xv.captureStream().getVideoTracks(), ...dest.stream.getAudioTracks()]), { mimeType: mp4(), audioBitsPerSecond: 192000, videoBitsPerSecond: 8e6 });
-  rc.ondataavailable = e => e.data.size && w.write(e.data);
-  const done = new Promise(r => rc.onstop = r);
-  if (a > .05) { xv.currentTime = a; await new Promise(r => xv.onseeked = r); }
-  tr.forEach(([el]) => el.currentTime = a);
-  const fin = async () => {
-    clearInterval(iv);
-    [xv, ...tr.map(x => x[0]), ...vos.map(x => x[1])].forEach(e => e.pause());
-    if (rc.state !== 'inactive') rc.stop(); await done; await w.close(); ac.close();
-    xv.hidden = true; xv.removeAttribute('src');
-    await meta.set({ id, title: m.title + ' (edited)', created: Date.now(), dur: b - a, status: 'done', tracks: { main: name } });
-    E.exp = false; xb.disabled = false; $('#prog').textContent = 'Done. Also saved to your library.';
-    $('#dl').hidden = false; $('#dl').onclick = async () => save(await getFile(name), safe(m.title) + ' (edited).mp4');
-  };
-  const iv = setInterval(() => {
-    const t = xv.currentTime;
-    tr.forEach(([el]) => { if (Math.abs(el.currentTime - t) > .5) el.currentTime = t; });
-    if (micG) micG.gain.value = inMute(t) ? 0 : 1;
-    vos.forEach(([mu, el]) => voStep(t, true, mu, el));
-    $('#prog').textContent = `Exporting ${fmt(t - a)} / ${fmt(b - a)}`;
-    if (t >= b || xv.ended) fin();
-  }, 20);
-  rc.start(2000); await ac.resume();
-  await Promise.all([xv.play(), ...tr.map(([el]) => el.play())]);
+  const [a, b] = E.trim, { m, urls } = E, mutes = E.mutes.map(x => ({ ...x })), xv = $('#xv'), xb = $('#export'), prog = $('#prog');
+  const id = Date.now().toString(36), tracks = {}, out = [], els = [], voUrls = [];
+  let ac, iv, release, halt; const halted = new Promise((_, no) => { halt = no; }); halted.catch(() => {});
+  const CANCEL = new Error('cancelled');
+  E.exp = true; xb.disabled = true; $('#cancelExp').hidden = false; $('#cancelExp').onclick = () => halt(CANCEL); $('#dl').hidden = true; v.pause(); prog.textContent = 'Preparing…';
+  // Anything that goes wrong, or Cancel, ends the wait
+  const step = p => Promise.race([p, halted]);
+  const finish = () => Promise.all(out.map(async x => { if (x.r.state !== 'inactive') x.r.stop(); await x.done; return x.w.close(); }));
+  try {
+    release = await hold(id);
+    xv.hidden = false; xv.muted = true;
+    await step(once(xv, 'loadedmetadata', () => { xv.src = urls.main; }));
+    ac = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' });
+    const vos = mutes.filter(x => x.vo), mix = audioOut(ac), voice = urls.mic || vos.length ? audioOut(ac) : null, sys = urls.sys ? audioOut(ac) : null;
+    const wire = (url, own) => { const el = new Audio(url), g = ac.createGain(); els.push(el); ac.createMediaElementSource(el).connect(g).connect(mix); if (own) g.connect(own); return [el, g]; };
+    const mic = urls.mic && wire(urls.mic, voice), rest = [urls.sys && wire(urls.sys, sys), urls.mix && wire(urls.mix)].filter(Boolean);
+    const synced = [mic, ...rest].filter(Boolean).map(x => x[0]);
+    const vo = vos.map(mu => { const u = URL.createObjectURL(mu.vo); voUrls.push(u); return [mu, wire(u, voice)[0]]; });
+    // Everything is loaded and in position before recording starts, so the tracks begin together
+    await step(Promise.all(els.map(el => el.readyState > 3 || once(el, 'canplaythrough', () => { el.preload = 'auto'; el.load(); }))));
+    if (a > .05) await step(Promise.all([xv, ...synced].map(el => once(el, 'seeked', () => { el.currentTime = a; }))));
+    const mk = (kind, stream, audio) => {
+      const name = `${id}.${kind}.mp4`; let w;
+      const r = new MediaRecorder(stream, { mimeType: mp4(audio), audioBitsPerSecond: 192000, ...(audio ? {} : { videoBitsPerSecond: 8e6 }) });
+      r.ondataavailable = e => e.data.size && w.write(e.data);
+      r.onerror = e => halt(e.error || new Error('the recorder failed'));
+      const done = new Promise(res => { r.onstop = res; });
+      r.start(2000); w = writer(name, why => halt(new Error(why))); tracks[kind] = name; out.push({ r, w, done });
+    };
+    const setMute = t => { if (mic) mic[1].gain.value = inMute(t, mutes) ? 0 : 1; };
+    setMute(a);   // before anything plays, so a muted start is silent from the first sample
+    await step(ac.resume());
+    mk('main', new MediaStream([...xv.captureStream().getVideoTracks(), ...mix.stream.getAudioTracks()]), false);
+    if (voice) mk('mic', voice.stream, true);
+    if (sys) mk('sys', sys.stream, true);
+    await step(Promise.all([xv, ...synced].map(el => el.play())));
+    await step(new Promise(end => {
+      iv = setInterval(() => {
+        const t = xv.currentTime;
+        if (t >= b || xv.ended) return end();
+        synced.forEach(el => syncTo(el, t));
+        setMute(t);
+        vo.forEach(([mu, el]) => voStep(t, true, mu, el));
+        prog.textContent = `Exporting ${fmt(Math.max(0, t - a))} / ${fmt(b - a)}`;
+      }, 20);
+    }));
+    clearInterval(iv); [xv, ...els].forEach(e => e.pause());
+    const bad = (await finish()).find(Boolean); if (bad) throw new Error(bad);
+    await meta.set({ id, title: m.title.replace(/( \(edited\))+$/, '') + ' (edited)', created: Date.now(), dur: b - a, status: 'done', tracks });
+    prog.textContent = 'Done. Also saved to your library.';
+    $('#dl').hidden = false; $('#dl').onclick = async () => save(await getFile(tracks.main), safe(m.title) + ' (edited).mp4');
+  } catch (e) {
+    clearInterval(iv); [xv, ...els].forEach(x => x.pause());
+    await finish().catch(() => {}); await removeFiles(Object.values(tracks));
+    prog.textContent = e === CANCEL ? 'Export cancelled.' : `Export failed: ${e.message}. Your original recording is unchanged.`;
+  } finally {
+    release?.(); ac?.close(); voUrls.forEach(u => URL.revokeObjectURL(u)); xv.hidden = true; xv.removeAttribute('src'); xv.load();
+    if (E) E.exp = false; xb.disabled = false; $('#cancelExp').hidden = true;
+  }
 };
+onbeforeunload = e => { if (E?.exp) e.preventDefault(); };
 
 $('#back5').onclick = () => { v.currentTime = Math.max(0, v.currentTime - 5); };
 $('#fwd5').onclick = () => { v.currentTime = Math.min(E?.dur || 0, v.currentTime + 5); };

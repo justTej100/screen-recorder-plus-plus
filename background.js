@@ -4,14 +4,15 @@ const paths = r => Object.fromEntries([16, 32, 48, 128].map(s => [s, `icons/${r 
 function setState(rec, tabId) {
   chrome.action.setIcon({ path: paths(rec) });
   chrome.action.setTitle({ title: rec ? 'Recording. Click to go back to the recorder.' : 'Record' });
-  if (rec) chrome.storage.session.set({ recTab: tabId });
-  else { chrome.storage.session.remove('recTab'); chrome.storage.local.remove('live'); }
+  return rec ? chrome.storage.session.set({ recTab: tabId }) : chrome.storage.session.remove('recTab');
+}
+// Only the tab that is recording may clear the recording state
+async function clearFrom(tabId) {
+  const { recTab } = await chrome.storage.session.get('recTab');
+  if (recTab === tabId) await setState(false);
 }
 
-// Pages that were already open when the extension was installed or reloaded don't get the fallback bar by themselves
-const injectAll = () => chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] })
-  .then(tabs => tabs.forEach(t => chrome.scripting.executeScript({ target: { tabId: t.id }, files: ['overlay.js'] }).catch(() => {}))).catch(() => {});
-chrome.runtime.onInstalled.addListener(() => { setState(false); injectAll(); });
+chrome.runtime.onInstalled.addListener(() => { setState(false); chrome.storage.local.remove(['live', 'pill']); });   // live and pill: left over from 0.1.0
 chrome.runtime.onStartup.addListener(() => setState(false));
 
 chrome.action.onClicked.addListener(async () => {
@@ -20,9 +21,6 @@ chrome.action.onClicked.addListener(async () => {
   else chrome.tabs.create({ url: REC });
 });
 chrome.commands.onCommand.addListener(c => chrome.runtime.sendMessage({ cmd: c === 'toggle-pause' ? 'toggle' : 'stop' }).catch(() => {}));
-chrome.runtime.onMessage.addListener((m, sender) => { if ('rec' in m) { setState(m.rec, sender.tab?.id); if (m.rec && m.overlay) injectAll(); } });
-// If the recorder tab is closed mid-recording, don't leave the icon stuck on red
-chrome.tabs.onRemoved.addListener(async id => {
-  const { recTab } = await chrome.storage.session.get('recTab');
-  if (recTab === id) setState(false);
-});
+// The recorder also sends rec: false when it loads, which clears the state after a reload mid-recording
+chrome.runtime.onMessage.addListener((m, sender) => { if ('rec' in m) { if (m.rec) setState(true, sender.tab?.id); else clearFrom(sender.tab?.id); } });
+chrome.tabs.onRemoved.addListener(clearFrom);

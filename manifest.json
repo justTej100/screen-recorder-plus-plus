@@ -1,11 +1,10 @@
 {
   "manifest_version": 3,
   "name": "Screen Recorder Plus Plus",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Record your screen, mic and face cam. EQ your audio, trim, and re-record sections. Everything stays on your computer.",
   "minimum_chrome_version": "126",
   "permissions": [
-    "scripting",
     "storage",
     "unlimitedStorage"
   ],
@@ -27,17 +26,6 @@
     "48": "icons/icon-48.png",
     "128": "icons/icon-128.png"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "overlay.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
   "commands": {
     "toggle-pause": {
       "suggested_key": {
@@ -51,19 +39,5 @@
       },
       "description": "Stop and save recording"
     }
-  },
-  "host_permissions": [
-    "<all_urls>"
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": [
-        "bubble.html",
-        "bubble.js"
-      ],
-      "matches": [
-        "<all_urls>"
-      ]
-    }
-  ]
+  }
 }

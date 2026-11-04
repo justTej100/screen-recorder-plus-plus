@@ -1,0 +1,8 @@
+# Left out of the store package made with `git archive`
+/.github export-ignore
+/tests export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/package.json export-ignore
+/README.md export-ignore
+/PRIVACY.md export-ignore
