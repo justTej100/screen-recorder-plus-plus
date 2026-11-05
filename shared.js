@@ -11,14 +11,15 @@ export const save = (blob, name) => {
 };
 // onError is called once if a write fails. close() always resolves, with the error text if there was one.
 export function writer(name, onError = () => {}) {
-  const w = new Worker('worker.js'); let p = Promise.resolve(), error, closed;
-  const fail = e => { if (!error) { error = e; onError(e); } };
+  const w = new Worker('worker.js'); let p = Promise.resolve(), error, closed; const waiting = [];
+  const fail = e => { if (!error) { error = e; waiting.splice(0).forEach(([, no]) => no(new Error(e))); onError(e); } };
   const done = new Promise(r => { closed = r; });
-  w.onmessage = ({ data }) => { if (data.t === 'error') fail(data.error); if (data.t === 'closed') closed(); };
+  w.onmessage = ({ data }) => { if (data.t === 'ok') waiting.shift()?.[0](); if (data.t === 'error') fail(data.error); if (data.t === 'closed') closed(); };
   w.onerror = e => { fail(e.message || 'the file writer stopped'); closed(); };
   w.postMessage({ t: 'open', name });
   return {
     write(blob) { p = p.then(async () => { if (error) return; const buf = await blob.arrayBuffer(); w.postMessage({ t: 'w', name, buf }, [buf]); }).catch(e => fail(e.message)); },
+    writeAt: (buf, at) => error ? Promise.reject(new Error(error)) : new Promise((ok, no) => { waiting.push([ok, no]); w.postMessage({ t: 'w', name, buf, at }, [buf]); }),
     async close() { await p; w.postMessage({ t: 'close', name }); await done; w.terminate(); return error; }
   };
 }

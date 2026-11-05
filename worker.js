@@ -19,9 +19,10 @@ async function handle(d) {
   }
   if (d.t === 'w') {
     const f = files[d.name]; if (f.error) return;
-    const data = new Uint8Array(d.buf), n = f.h.write(data, { at: f.pos });
+    const at = d.at ?? f.pos, data = new Uint8Array(d.buf), n = f.h.write(data, { at });
     if (n < data.length) throw new DOMException('Short write', 'QuotaExceededError');
-    f.h.flush(); f.pos += n;
+    f.pos = Math.max(f.pos, at + n);
+    if (d.at === undefined) f.h.flush(); else postMessage({ t: 'ok' });   // exports write by position and wait for each write
   }
   if (d.t === 'close') {   // always answers, whatever went wrong before
     const f = files[d.name]; try { f?.h?.close(); } catch {}

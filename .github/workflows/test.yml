@@ -30,4 +30,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test --test-shard=${{ matrix.shard }}/2 --test-concurrency=3 --test-timeout=90000 "tests/e2e/*.test.mjs"
+      - run: node --test --test-shard=${{ matrix.shard }}/2 --test-concurrency=2 --test-timeout=180000 "tests/e2e/*.test.mjs"

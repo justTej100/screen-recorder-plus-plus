@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { launch, startRecording, stopRecording, recordings, files, openEditor, sleep } from '../helpers/browser.mjs';
 
+// Uses the real-time export (no sound encoder), because the fast one is over too soon to interrupt
 test('closing the editor mid-export leaves no files behind, and Clear All removes everything', async t => {
-  const b = await launch(t), p = await b.recorder();
+  const b = await launch(t, { before: 'delete window.AudioEncoder' }), p = await b.recorder();
   await startRecording(p); await sleep(6000); await stopRecording(p);
   const [m] = await recordings(p), mine = Object.values(m.tracks).sort(), names = async () => Object.keys(await files(p)).sort();
   assert.deepEqual(await names(), mine);

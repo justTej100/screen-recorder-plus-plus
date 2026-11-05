@@ -1,4 +1,5 @@
 import { getFile, meta, save, mp4, writer, fmt, hold, removeFiles, micAudio, audioOut, syncTo } from './shared.js';
+import { fastExport } from './fast-export.js';
 const $ = s => document.querySelector(s), v = $('#v');
 const safe = s => s.replace(/[^\w -]+/g, '_');
 const CLS = { 'Record over': 'b-orange', 'Re-record': 'b-orange', Remove: 'b-pink' };
@@ -106,22 +107,30 @@ async function recordOver(mu) {
 }
 $('#stopvo').onclick = () => E?.rec?.stop();
 
-// Export: real-time render of trimmed video + mic (with muted ranges) + system audio + voiceovers.
+// Export: trimmed video + mic (with muted ranges) + system audio + voiceovers.
 // Voice and system audio are also saved as their own tracks, so an edited copy can be edited again.
 const once = (el, ev, act) => new Promise((ok, no) => { el.addEventListener(ev, ok, { once: true }); el.addEventListener('error', () => no(new Error('part of the recording can’t be read')), { once: true }); act?.(); });
-$('#export').onclick = async () => {
-  if (!E || E.rec || E.exp) return;
-  if (!mp4()) return alert('This browser can’t record MP4.');
-  const [a, b] = E.trim, { m, urls } = E, mutes = E.mutes.map(x => ({ ...x })), xv = $('#xv'), xb = $('#export'), prog = $('#prog');
-  const id = Date.now().toString(36), tracks = {}, out = [], els = [], voUrls = [];
-  let ac, iv, release, halt; const halted = new Promise((_, no) => { halt = no; }); halted.catch(() => {});
-  const CANCEL = new Error('cancelled');
-  E.exp = true; xb.disabled = true; $('#cancelExp').hidden = false; $('#cancelExp').onclick = () => halt(CANCEL); $('#dl').hidden = true; v.pause(); prog.textContent = 'Preparing…';
+const trackName = (id, kind) => `${id}.${kind}.mp4`;
+
+// The usual way: copies the picture and rebuilds the sound, much faster than playing the recording
+async function exportFast({ id, m, urls, a, b, mutes, tracks, signal, progress }) {
+  const files = {}, writers = []; let bad = null;
+  for (const [k, n] of Object.entries(m.tracks)) files[k] = await getFile(n);
+  if (urls.mix) files.mix = files.main;
+  try {
+    await fastExport({ files, a, b, mutes, progress, signal, open: kind => { const w = writer(tracks[kind] = trackName(id, kind), why => { bad = why; }); writers.push(w); return w; } });
+  } finally { await Promise.all(writers.map(w => w.close())); if (bad) throw Object.assign(new Error(bad), { final: true }); }   // a full disk would stop the slow way too
+}
+
+// Fallback: plays the recording and records the result, so it takes as long as the video
+async function exportRealtime({ id, urls, a, b, mutes, tracks, signal, progress }) {
+  const xv = $('#xv'), out = [], els = [], voUrls = [];
+  let ac, iv, halt; const halted = new Promise((_, no) => { halt = no; }); halted.catch(() => {});
+  signal.throwIfAborted(); signal.addEventListener('abort', () => halt(signal.reason));
   // Anything that goes wrong, or Cancel, ends the wait
   const step = p => Promise.race([p, halted]);
   const finish = () => Promise.all(out.map(async x => { if (x.r.state !== 'inactive') x.r.stop(); await x.done; return x.w.close(); }));
   try {
-    release = await hold(id);
     xv.hidden = false; xv.muted = true;
     await step(once(xv, 'loadedmetadata', () => { xv.src = urls.main; }));
     ac = new AudioContext({ sampleRate: 48000, latencyHint: 'playback' });
@@ -134,7 +143,7 @@ $('#export').onclick = async () => {
     await step(Promise.all(els.map(el => el.readyState > 3 || once(el, 'canplaythrough', () => { el.preload = 'auto'; el.load(); }))));
     if (a > .05) await step(Promise.all([xv, ...synced].map(el => once(el, 'seeked', () => { el.currentTime = a; }))));
     const mk = (kind, stream, audio) => {
-      const name = `${id}.${kind}.mp4`; let w;
+      const name = trackName(id, kind); let w;
       const r = new MediaRecorder(stream, { mimeType: mp4(audio), audioBitsPerSecond: 192000, ...(audio ? {} : { videoBitsPerSecond: 8e6 }) });
       r.ondataavailable = e => e.data.size && w.write(e.data);
       r.onerror = e => halt(e.error || new Error('the recorder failed'));
@@ -155,21 +164,41 @@ $('#export').onclick = async () => {
         synced.forEach(el => syncTo(el, t));
         setMute(t);
         vo.forEach(([mu, el]) => voStep(t, true, mu, el));
-        prog.textContent = `Exporting ${fmt(Math.max(0, t - a))} / ${fmt(b - a)}`;
+        progress(Math.max(0, t - a));
       }, 20);
     }));
     clearInterval(iv); [xv, ...els].forEach(e => e.pause());
     const bad = (await finish()).find(Boolean); if (bad) throw new Error(bad);
+  } catch (e) {
+    clearInterval(iv); [xv, ...els].forEach(x => x.pause()); await finish().catch(() => {}); throw e;
+  } finally { ac?.close(); voUrls.forEach(u => URL.revokeObjectURL(u)); xv.hidden = true; xv.removeAttribute('src'); xv.load(); }
+}
+
+$('#export').onclick = async () => {
+  if (!E || E.rec || E.exp) return;
+  if (!mp4()) return alert('This browser can’t record MP4.');
+  const [a, b] = E.trim, { m, urls } = E, mutes = E.mutes.map(x => ({ ...x })), xb = $('#export'), prog = $('#prog'), abort = new AbortController();
+  const id = Date.now().toString(36), tracks = {}; let release, note = '';
+  const job = { id, m, urls, a, b, mutes, tracks, signal: abort.signal, progress: t => { prog.textContent = `Exporting ${fmt(t)} / ${fmt(b - a)}${note}`; } };
+  E.exp = true; xb.disabled = true; $('#cancelExp').hidden = false; $('#cancelExp').onclick = () => abort.abort(); $('#dl').hidden = true; v.pause(); prog.textContent = 'Preparing…'; prog.dataset.how = 'fast';
+  try {
+    release = await hold(id);
+    try { await exportFast(job); }
+    catch (e) {
+      if (abort.signal.aborted || e.final) throw e;
+      console.warn('Fast export not possible, playing in real time instead:', e);
+      await removeFiles(Object.values(tracks)); for (const k in tracks) delete tracks[k];
+      note = '. This one plays in real time, so keep this tab visible.'; prog.dataset.how = 'realtime';
+      await exportRealtime(job);
+    }
     await meta.set({ id, title: m.title.replace(/( \(edited\))+$/, '') + ' (edited)', created: Date.now(), dur: b - a, status: 'done', tracks });
     prog.textContent = 'Done. Also saved to your library.';
     $('#dl').hidden = false; $('#dl').onclick = async () => save(await getFile(tracks.main), safe(m.title) + ' (edited).mp4');
   } catch (e) {
-    clearInterval(iv); [xv, ...els].forEach(x => x.pause());
-    await finish().catch(() => {}); await removeFiles(Object.values(tracks));
-    prog.textContent = e === CANCEL ? 'Export cancelled.' : `Export failed: ${e.message}. Your original recording is unchanged.`;
+    await removeFiles(Object.values(tracks));
+    prog.textContent = abort.signal.aborted ? 'Export cancelled.' : `Export failed: ${e.message}. Your original recording is unchanged.`;
   } finally {
-    release?.(); ac?.close(); voUrls.forEach(u => URL.revokeObjectURL(u)); xv.hidden = true; xv.removeAttribute('src'); xv.load();
-    if (E) E.exp = false; xb.disabled = false; $('#cancelExp').hidden = true;
+    release?.(); if (E) E.exp = false; xb.disabled = false; $('#cancelExp').hidden = true;
   }
 };
 onbeforeunload = e => { if (E?.exp) e.preventDefault(); };

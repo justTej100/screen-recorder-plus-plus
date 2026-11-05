@@ -11,12 +11,13 @@ test('asks for no website access and no new permissions', () => {
 });
 test('manifest and package versions match', () => assert.equal(manifest.version, JSON.parse(read('package.json')).version));
 test('every referenced file exists', () => {
-  const refs = [manifest.background.service_worker, ...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon)];
+  const refs = ["vendor/mediabunny.LICENSE.txt", manifest.background.service_worker, ...Object.values(manifest.icons), ...Object.values(manifest.action.default_icon)];
   for (const f of code) refs.push(...[...read(f).matchAll(/(?:\bsrc="|\bhref="|from '\.\/|new Worker\(')([\w./-]+)/g)].map(m => m[1]));
   for (const f of refs) assert.ok(existsSync(new URL(f, root)), f);
 });
 test('sends nothing over the network, as the privacy policy promises', () => {
   for (const f of code) assert.doesNotMatch(read(f), /\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|https?:\/\//, f);
+  assert.doesNotMatch(read('vendor/mediabunny.js'), /\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|EventSource|importScripts/);
 });
 test('every element a script looks up by id exists in its page', () => {
   for (const [js, html] of [['recorder.js', 'recorder.html'], ['editor.js', 'editor.html']]) {

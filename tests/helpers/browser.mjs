@@ -11,6 +11,11 @@ export const ROOT = process.env.EXT_DIR || fileURLToPath(new URL('../..', import
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 const CHROME = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome'].find(p => p && existsSync(p));
 
+// Notes how far starting a recording got, so a failure on another machine explains itself
+const TRACE = `{ window.__steps = []; for (const [c, k] of [['DocumentPictureInPicture', 'requestWindow'], ['MediaDevices', 'getDisplayMedia'], ['MediaDevices', 'getUserMedia'], ['LockManager', 'request']]) {
+  const P = window[c]?.prototype, f = P?.[k]; if (!f) continue; const add = x => __steps.push(k + ' ' + x + ' ' + Math.round(performance.now()));
+  P[k] = function (...a) { add('asked'); const r = f.apply(this, a); r.then(() => add('ok'), e => add('failed: ' + e.message)); return r; }; } }`;
+
 // before: script run in every extension page before its own code. worker: code put in front of worker.js.
 export async function launch(t, { before = '', worker = '' } = {}) {
   if (!CHROME) throw new Error('Chrome not found. Set CHROME_PATH.');
@@ -45,7 +50,7 @@ export async function launch(t, { before = '', worker = '' } = {}) {
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const cmd = (m, p) => send(m, p, sessionId);
     await cmd('Runtime.enable'); await cmd('Page.enable');
-    if (before) await cmd('Page.addScriptToEvaluateOnNewDocument', { source: before });
+    await cmd('Page.addScriptToEvaluateOnNewDocument', { source: TRACE + '\n' + before });
     const page = {
       cmd,
       // Runs code in the page as if from a click. `$` finds an element.
@@ -75,7 +80,15 @@ export async function launch(t, { before = '', worker = '' } = {}) {
   return { open, recorder, errors };
 }
 
-export const startRecording = async p => { await p.click('#rec'); await p.until(`!$('#ctl').hidden`, 'recording to start'); };
+// A cold CI machine can take far longer than a normal computer, hence the long limit
+export const startRecording = async p => {
+  await p.run(`$('#msg').textContent = ''; $('#rec').click()`);
+  const state = await p.until(`!$('#ctl').hidden ? 'started' : $('#msg').textContent`, 'recording to start', 60000).catch(async e => {
+    const seen = await p.run(`return JSON.stringify({ floating: !!documentPictureInPicture.window, visible: document.visibilityState, steps: window.__steps })`);
+    throw new Error(e.message + ' ' + seen);
+  });
+  if (state !== 'started') throw new Error('Recording did not start: ' + state);
+};
 export const stopRecording = async p => { await p.click('#stop'); await p.until(`!$('#hero').hidden && $('#ctl').hidden`, 'recording to stop'); };
 export const recordings = p => p.run(`return Object.entries(await chrome.storage.local.get(null)).filter(([k]) => k.startsWith('rec_')).map(x => x[1]).sort((a, b) => b.created - a.created)`);
 export const files = p => p.run(`const o = {}; for await (const [n, h] of (await navigator.storage.getDirectory()).entries()) o[n] = (await h.getFile()).size; return o`);
