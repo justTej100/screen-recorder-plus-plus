@@ -19,10 +19,10 @@ Needs Chrome 126 or later.
 
 ## Shortcuts
 
-| Keys | Action |
-| --- | --- |
+| Keys        | Action          |
+| ----------- | --------------- |
 | Alt+Shift+P | Pause or resume |
-| Alt+Shift+S | Stop and save |
+| Alt+Shift+S | Stop and save   |
 
 You can change them at `chrome://extensions/shortcuts`.
 
@@ -34,10 +34,10 @@ You can change them at `chrome://extensions/shortcuts`.
 
 ## Export speed
 
-| Recording | Size | Before | Now | Speed |
-| --- | --- | --- | --- | --- |
-| 20 minutes | 1.2 GB | 20 minutes | 24 seconds | 50x real time |
-| 2 hours | 7.3 GB | 2 hours | 2 minutes 23 seconds | 50x real time |
+| Recording  | Size   | Before     | Now                  | Speed         |
+| ---------- | ------ | ---------- | -------------------- | ------------- |
+| 20 minutes | 1.2 GB | 20 minutes | 24 seconds           | 50x real time |
+| 2 hours    | 7.3 GB | 2 hours    | 2 minutes 23 seconds | 50x real time |
 
 - **Now** was measured by exporting a busy 1080p recording, with its ends trimmed and a minute of voice muted, through the real editor. The 20-minute figure is the middle of three runs (21.5, 24.0 and 25.2 seconds). The 2-hour figure is one run.
 - **Before** is the old export, which played the whole video. It ran at 1.0x real time on 1-minute and 5-minute recordings (298 seconds for 5 minutes). The longer times above are worked out from that.
@@ -54,6 +54,19 @@ npm run bench -- 20 120
 Add `hidden` to export in a background tab, or `realtime` to time the old way.
 
 **How it works.** Trimming, muting and voiceover don't change the picture, so the video is copied without re-encoding and only the sound is rebuilt. Video can only be cut at certain frames, so the first moments after the trim point (about 2 seconds at most in new recordings) are re-encoded to keep the cut exact. If a recording can't be exported this way, the editor plays it in real time instead. It tells you to keep the tab visible when that happens.
+
+## How the code is organized
+
+| Folder      | What's in it                                                                   |
+| ----------- | ------------------------------------------------------------------------------ |
+| `recorder/` | The recorder page: recording, settings, floating controls and the library      |
+| `editor/`   | The editor page: trimming, muting, voiceover and exports                       |
+| `util/`     | Code that both pages use, such as files, recordings, icons and time formatting |
+| `workers/`  | Background workers that write files and keep time                              |
+| `vendor/`   | Third-party code                                                               |
+| `tests/`    | Unit tests, browser tests and the export benchmark                             |
+
+Each page starts at its `main.js`. Format the code with `npx prettier --write .`.
 
 ## Tests
 
