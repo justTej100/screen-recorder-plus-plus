@@ -1,25 +1,53 @@
-<!doctype html><meta charset="utf-8"><title>Screen Recorder Plus Plus</title>
-<link rel="icon" type="image/png" href="icons/icon-32.png?v=3">
-<link rel="stylesheet" href="style.css">
+<!doctype html><meta charset="utf-8" /><title>Screen Recorder Plus Plus</title>
+<link rel="icon" type="image/png" href="icons/icon-32.png?v=3" />
+<link rel="stylesheet" href="style.css" />
 <div class="app">
   <aside class="side">
-    <div class="brand"><img src="icons/icon-128.png" alt=""><span>Screen Recorder ++</span></div>
+    <div class="brand"><img src="icons/icon-128.png" alt="" /><span>Screen Recorder ++</span></div>
     <nav class="nav" aria-label="Sections">
       <button id="navRec" class="on" aria-current="page"><span class="dotb"></span>Record</button>
-      <button id="navSet"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>Settings</button>
+      <button id="navSet">
+        <svg viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="3.2" />
+          <path
+            d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"
+          /></svg
+        >Settings
+      </button>
     </nav>
-    <div class="libhead"><h2>Recent Recordings</h2><button id="clearAll" class="link">Clear All</button></div>
+    <div class="libhead">
+      <h2>Recent Recordings</h2>
+      <button id="clearAll" class="link">Clear All</button>
+    </div>
     <div id="lib" class="lib"></div>
   </aside>
   <section class="stage">
     <div class="topbar">
-      <button id="topMore" class="round" aria-label="Shortcuts" aria-haspopup="true" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
-      <div id="topMenu" class="pop" hidden><p class="muted"><b>Shortcuts anywhere</b></p><p class="muted">Alt+Shift+P: pause or resume</p><p class="muted">Alt+Shift+S: stop and save</p></div>
+      <button
+        id="topMore"
+        class="round"
+        aria-label="Shortcuts"
+        aria-haspopup="true"
+        aria-expanded="false"
+      >
+        <svg viewBox="0 0 24 24">
+          <circle cx="5" cy="12" r="2" />
+          <circle cx="12" cy="12" r="2" />
+          <circle cx="19" cy="12" r="2" />
+        </svg>
+      </button>
+      <div id="topMenu" class="pop" hidden>
+        <p class="muted"><b>Shortcuts anywhere</b></p>
+        <p class="muted">Alt+Shift+P: pause or resume</p>
+        <p class="muted">Alt+Shift+S: stop and save</p>
+      </div>
     </div>
 
     <div id="viewRec" class="pane">
       <div id="hero">
-        <button id="rec" class="hero-btn" aria-label="Start recording"><img src="icons/icon-128.png" alt=""></button>
+        <button id="rec" class="hero-btn" disabled aria-label="Start recording">
+          <img src="icons/icon-128.png" alt="" />
+        </button>
         <h1>Start Recording</h1>
         <p class="sub">Capture your screen with ease</p>
       </div>
@@ -27,7 +55,11 @@
         <div id="state" class="muted">Recording</div>
         <div id="big">0:00</div>
         <div class="tools">
-          <button id="pause" class="b-orange">Pause</button><button id="restart" class="b-blue">Restart</button><button id="cancel" class="b-pink">Cancel</button><button id="stop" class="primary">Stop and save</button><button id="pipBtn" hidden>Show floating controls</button>
+          <button id="pause" class="b-orange">Pause</button
+          ><button id="restart" class="b-blue">Restart</button
+          ><button id="cancel" class="b-pink">Cancel</button
+          ><button id="stop" class="primary">Stop and save</button
+          ><button id="pipBtn" hidden>Show floating controls</button>
         </div>
         <div class="meter" id="meter" hidden><b id="lvl"></b></div>
         <p id="clip" class="muted" hidden><b>CLIPPING:</b> lower your mic level</p>
@@ -38,30 +70,70 @@
     <div id="viewSet" class="pane" hidden>
       <h1>Settings</h1>
       <h2>Recording</h2>
-      <label class="field">Microphone <select id="mic" class="opt"><option value="on">On</option><option value="off">Off</option></select></label>
-      <label class="field">Microphone to use <select id="micDev" class="opt"><option value="">System default</option></select></label>
-      <label class="field">Face cam bubble <select id="cam" class="opt"><option value="off">Off</option><option value="on">On</option></select></label>
-      <label class="field">Camera to use <select id="camDev" class="opt"><option value="">System default</option></select></label>
+      <label class="field"
+        >Microphone
+        <select id="mic" class="opt">
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </select></label
+      >
+      <label class="field"
+        >Microphone to use
+        <select id="micDev" class="opt">
+          <option value="">System default</option>
+        </select></label
+      >
+      <label class="field"
+        >Face cam bubble
+        <select id="cam" class="opt">
+          <option value="off">Off</option>
+          <option value="on">On</option>
+        </select></label
+      >
+      <label class="field"
+        >Camera to use
+        <select id="camDev" class="opt">
+          <option value="">System default</option>
+        </select></label
+      >
       <h2>Mic sound</h2>
       <select id="preset" aria-label="Mic preset"></select>
       <div class="eq">
-        <label>Bass <input type="range" id="low" min="-12" max="12" value="0"></label>
-        <label>Mid <input type="range" id="mid" min="-12" max="12" value="0"></label>
-        <label>Treble <input type="range" id="high" min="-12" max="12" value="0"></label>
+        <label>Bass <input type="range" id="low" min="-12" max="12" value="0" /></label>
+        <label>Mid <input type="range" id="mid" min="-12" max="12" value="0" /></label>
+        <label>Treble <input type="range" id="high" min="-12" max="12" value="0" /></label>
       </div>
       <div class="test">
-        <div class="tools"><button id="testRec" class="primary">Record a test</button><button id="testPlay" disabled>Play back</button></div>
+        <div class="tools">
+          <button id="testRec" class="primary">Record a test</button
+          ><button id="testPlay" disabled>Play back</button>
+        </div>
         <div class="meter"><b id="testLvl"></b></div>
-        <p id="testMsg" class="muted">Record 5 seconds of your voice, then play it back through your current settings. Move the sliders or change the preset while it plays to hear the difference. Changing “Reduce background noise” needs a new test recording.</p>
+        <p id="testMsg" class="muted">
+          Record 5 seconds of your voice, then play it back through your current settings. Move the
+          sliders or change the preset while it plays to hear the difference. Changing “Reduce
+          background noise” needs a new test recording.
+        </p>
       </div>
-      <label class="chk"><input type="checkbox" id="ns" class="opt" checked> Reduce background noise</label>
-      <label class="chk"><input type="checkbox" id="ovl" class="opt" checked> Floating controls (a small window that stays on top of everything, including other apps)</label>
-      <p class="muted">Recordings stay in this browser until you download them. Removing the extension or clearing site data deletes them.</p>
+      <label class="chk"
+        ><input type="checkbox" id="ns" class="opt" checked /> Reduce background noise</label
+      >
+      <label class="chk"
+        ><input type="checkbox" id="ovl" class="opt" checked /> Floating controls (a small window
+        that stays on top of everything, including other apps)</label
+      >
+      <p class="muted">
+        Recordings stay in this browser until you download them. Removing the extension or clearing
+        site data deletes them.
+      </p>
     </div>
   </section>
 </div>
 <dialog id="view">
-  <div class="vh"><h2></h2><button id="closeview">Close</button></div>
+  <div class="vh">
+    <h2></h2>
+    <button id="closeview">Close</button>
+  </div>
   <video controls></video>
 </dialog>
-<script type="module" src="recorder.js"></script>
+<script type="module" src="recorder/main.js"></script>

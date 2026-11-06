@@ -1,26 +1,69 @@
-const REC = chrome.runtime.getURL('recorder.html');
+// Runs in the background: the toolbar button, the keyboard shortcuts and the red "recording" icon.
 
-const paths = r => Object.fromEntries([16, 32, 48, 128].map(s => [s, `icons/${r ? 'rec' : 'icon'}-${s}.png`]));
-function setState(rec, tabId) {
-  chrome.action.setIcon({ path: paths(rec) });
-  chrome.action.setTitle({ title: rec ? 'Recording. Click to go back to the recorder.' : 'Record' });
-  return rec ? chrome.storage.session.set({ recTab: tabId }) : chrome.storage.session.remove('recTab');
+const RECORDER_URL = chrome.runtime.getURL('recorder.html');
+const ICON_SIZES = [16, 32, 48, 128];
+
+function getIconPaths(isRecording) {
+  const name = isRecording ? 'rec' : 'icon';
+  const paths = {};
+  for (const size of ICON_SIZES) {
+    paths[size] = `icons/${name}-${size}.png`;
+  }
+  return paths;
 }
-// Only the tab that is recording may clear the recording state
-async function clearFrom(tabId) {
-  const { recTab } = await chrome.storage.session.get('recTab');
-  if (recTab === tabId) await setState(false);
+
+function showAsRecording(tabId) {
+  chrome.action.setIcon({ path: getIconPaths(true) });
+  chrome.action.setTitle({ title: 'Recording. Click to go back to the recorder.' });
+  chrome.storage.session.set({ recTab: tabId });
 }
 
-chrome.runtime.onInstalled.addListener(() => { setState(false); chrome.storage.local.remove(['live', 'pill']); });   // live and pill: left over from 0.1.0
-chrome.runtime.onStartup.addListener(() => setState(false));
+function showAsReady() {
+  chrome.action.setIcon({ path: getIconPaths(false) });
+  chrome.action.setTitle({ title: 'Record' });
+  chrome.storage.session.remove('recTab');
+}
 
-chrome.action.onClicked.addListener(async () => {
-  const [t] = await chrome.tabs.query({ url: REC });
-  if (t) { chrome.tabs.update(t.id, { active: true }); chrome.windows.update(t.windowId, { focused: true }); }
-  else chrome.tabs.create({ url: REC });
+// Only the tab that is recording may clear the red icon.
+async function clearRecordingTab(tabId) {
+  const stored = await chrome.storage.session.get('recTab');
+  if (stored.recTab === tabId) {
+    showAsReady();
+  }
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  showAsReady();
+  chrome.storage.local.remove(['live', 'pill']); // left over from version 0.1.0
 });
-chrome.commands.onCommand.addListener(c => chrome.runtime.sendMessage({ cmd: c === 'toggle-pause' ? 'toggle' : 'stop' }).catch(() => {}));
-// The recorder also sends rec: false when it loads, which clears the state after a reload mid-recording
-chrome.runtime.onMessage.addListener((m, sender) => { if ('rec' in m) { if (m.rec) setState(true, sender.tab?.id); else clearFrom(sender.tab?.id); } });
-chrome.tabs.onRemoved.addListener(clearFrom);
+chrome.runtime.onStartup.addListener(showAsReady);
+
+// The toolbar button goes to the open recorder tab, or opens a new one.
+chrome.action.onClicked.addListener(async () => {
+  const tabs = await chrome.tabs.query({ url: RECORDER_URL });
+  if (tabs.length === 0) {
+    chrome.tabs.create({ url: RECORDER_URL });
+    return;
+  }
+  chrome.tabs.update(tabs[0].id, { active: true });
+  chrome.windows.update(tabs[0].windowId, { focused: true });
+});
+
+chrome.commands.onCommand.addListener(async (command) => {
+  try {
+    await chrome.runtime.sendMessage({ command });
+  } catch {
+    // No recorder tab is open, so there is nothing to control.
+  }
+});
+
+// The recorder tab says when it starts and stops. It also sends isRecording: false when it loads,
+// which clears the red icon if the tab was reloaded while recording.
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message.isRecording === true) {
+    showAsRecording(sender.tab.id);
+  } else if (message.isRecording === false) {
+    clearRecordingTab(sender.tab.id);
+  }
+});
+chrome.tabs.onRemoved.addListener(clearRecordingTab);
