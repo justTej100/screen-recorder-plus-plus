@@ -1,21 +1,92 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { launch, startRecording, stopRecording, recordings, files, sleep } from '../helpers/browser.mjs';
+import { launchChrome, sleep } from '../helpers/chrome.mjs';
+import {
+  getRecordings,
+  getStoredFiles,
+  openRecorder,
+  startRecording,
+  stopRecording,
+  waitUntilReady,
+} from '../helpers/extension.mjs';
 
-const before = `if (navigator.mediaDevices) { const o = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getDisplayMedia = async x => window.__screen = await o(x); }`;
+// Remembers the shared screen, so the test can check that it was turned off.
+const REMEMBER_SCREEN = `
+  const originalGetDisplayMedia = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+  navigator.mediaDevices.getDisplayMedia = async (options) => {
+    window.sharedScreen = await originalGetDisplayMedia(options);
+    return window.sharedScreen;
+  };`;
 
-test('a failed start releases the screen and Record works again; settings survive a reload', async t => {
-  const b = await launch(t, { before }), p = await b.recorder();
-  await p.run(`window.__start = MediaRecorder.prototype.start; MediaRecorder.prototype.start = () => { throw new Error('no encoder'); }; $('#rec').click()`);
-  await p.until(`$('#msg').textContent.includes('no encoder')`);
-  assert.equal(await p.run(`return __screen.getVideoTracks()[0].readyState`), 'ended');
-  assert.deepEqual(await files(p), {}); assert.deepEqual(await recordings(p), []);
-  await p.run(`MediaRecorder.prototype.start = __start`);
-  await startRecording(p); await sleep(1000); await stopRecording(p);
+const SLOW_STORAGE = `
+  const originalGet = chrome.storage.local.get.bind(chrome.storage.local);
+  chrome.storage.local.get = async (keys) => {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    return originalGet(keys);
+  };`;
 
-  await p.run(`const set = (s, v) => { const e = $(s); e.value = v; e.dispatchEvent(new Event('input')); e.dispatchEvent(new Event('change')); }; set('#cam', 'on'); set('#preset', 'Podcast'); set('#low', 7); $('#ns').click()`);
-  await sleep(300); await p.cmd('Page.reload'); await sleep(1500);
-  assert.deepEqual(await p.run(`return [$('#cam').value, $('#preset').value, $('#low').value, $('#mid').value, $('#ns').checked]`), ['on', 'Podcast', '7', '2', false]);
-  assert.ok(await p.run(`return $('#micDev').options.length`) > 1, 'microphones are listed');
-  assert.deepEqual(b.errors, []);
+test('a failed start turns the screen off, and Record works again', async (t) => {
+  const chrome = await launchChrome(t, { pageSetup: REMEMBER_SCREEN });
+  const recorder = await openRecorder(chrome);
+  await recorder.run(`
+    window.originalStart = MediaRecorder.prototype.start;
+    MediaRecorder.prototype.start = () => { throw new Error('no encoder'); };
+    find('#rec').click();
+  `);
+  await recorder.waitUntil(`find('#msg').textContent.includes('no encoder')`);
+  const screenState = await recorder.run(
+    `return window.sharedScreen.getVideoTracks()[0].readyState`,
+  );
+  assert.equal(screenState, 'ended');
+  assert.deepEqual(await getStoredFiles(recorder), []);
+  assert.deepEqual(await getRecordings(recorder), []);
+
+  await recorder.run(`MediaRecorder.prototype.start = window.originalStart`);
+  await startRecording(recorder);
+  await sleep(1000);
+  await stopRecording(recorder);
+  assert.deepEqual(chrome.pageErrors, []);
+});
+
+test('Record waits for slow settings, and settings survive a reload', async (t) => {
+  const chrome = await launchChrome(t, { pageSetup: SLOW_STORAGE });
+  const recorder = await chrome.openPage('recorder.html');
+  assert.equal(await recorder.run(`return find('#rec').disabled`), true);
+  await waitUntilReady(recorder);
+
+  await recorder.run(`
+    function change(selector, value) {
+      const element = find(selector);
+      element.value = value;
+      element.dispatchEvent(new Event('input'));
+      element.dispatchEvent(new Event('change'));
+    }
+    change('#cam', 'on');
+    change('#preset', 'Podcast');
+    change('#low', 7);
+    find('#ns').click();
+  `);
+  await sleep(300);
+  await recorder.reload();
+  await sleep(500);
+  await waitUntilReady(recorder);
+
+  const settings = await recorder.run(`
+    return {
+      camera: find('#cam').value,
+      preset: find('#preset').value,
+      low: find('#low').value,
+      mid: find('#mid').value,
+      reduceNoise: find('#ns').checked,
+    };
+  `);
+  assert.deepEqual(settings, {
+    camera: 'on',
+    preset: 'Podcast',
+    low: '7',
+    mid: '2',
+    reduceNoise: false,
+  });
+  await recorder.waitUntil(`find('#micDev').options.length > 1`, 'the microphones to be listed');
+  assert.deepEqual(chrome.pageErrors, []);
 });

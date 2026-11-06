@@ -1,18 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { launch, startRecording, stopRecording, recordings, files, openEditor, sleep } from '../helpers/browser.mjs';
+import { launchChrome, sleep } from '../helpers/chrome.mjs';
+import {
+  getNewestRecording,
+  getStoredFiles,
+  getTrackFiles,
+  openEditor,
+  openRecorder,
+  REMOVE_SOUND_ENCODER,
+  startRecording,
+  stopRecording,
+  waitForExportText,
+} from '../helpers/extension.mjs';
 
-// Uses the real-time export (no sound encoder), because the fast one is over too soon to interrupt
-test('cancelling an export deletes its files, and cleaning up never touches a running one', async t => {
-  const b = await launch(t, { before: 'delete window.AudioEncoder' }), p = await b.recorder();
-  await startRecording(p); await sleep(6000); await stopRecording(p);
-  const [m] = await recordings(p), mine = Object.values(m.tracks).sort(), names = async () => Object.keys(await files(p)).sort();
-  assert.deepEqual(await names(), mine);
+// Uses the real-time export, because the fast one is over too soon to interrupt.
+test('cancelling an export deletes its files, and cleaning up leaves a running one alone', async (t) => {
+  const chrome = await launchChrome(t, { pageSetup: REMOVE_SOUND_ENCODER });
+  const recorder = await openRecorder(chrome);
+  await startRecording(recorder);
+  await sleep(6000);
+  await stopRecording(recorder);
+  const recording = await getNewestRecording(recorder);
+  const originalFiles = getTrackFiles(recording);
+  assert.deepEqual(await getStoredFiles(recorder), originalFiles);
 
-  const e = await openEditor(b, m.id);
-  await e.click('#export'); await e.until(`$('#prog').textContent.startsWith('Exporting 0:01')`);
-  await p.run(`await (await import('./shared.js')).sweep()`);
-  assert.ok((await names()).length > mine.length, 'cleaning up leaves a running export alone');
-  await e.click('#cancelExp'); await e.until(`$('#prog').textContent === 'Export cancelled.' && !$('#export').disabled`);
-  assert.deepEqual(await names(), mine, 'after Cancel');
+  const editor = await openEditor(chrome, recording);
+  await editor.click('#export');
+  await waitForExportText(editor, 'Exporting 0:01');
+  await recorder.run(`
+    const { deleteUnusedFiles } = await import('/util/recordings.js');
+    await deleteUnusedFiles();
+  `);
+  const filesDuringExport = await getStoredFiles(recorder);
+  assert.ok(filesDuringExport.length > originalFiles.length, 'the running export keeps its files');
+
+  await editor.click('#cancelExp');
+  await waitForExportText(editor, 'Export cancelled.');
+  assert.deepEqual(await getStoredFiles(recorder), originalFiles);
 });

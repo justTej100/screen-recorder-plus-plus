@@ -1,52 +1,243 @@
-// Times exports of long recordings through the real editor: npm run bench -- 20 120
-// A 30-second recording of a busy 1080p screen is repeated to reach each length. Add "realtime" to time the fallback,
-// or "hidden" to export with the editor in a background tab. Needs about 8 GB of free disk space per hour of video.
+// Measures how long exports of long recordings take, using the real editor.
+//
+//   npm run bench -- 20 120            lengths in minutes
+//   npm run bench -- 20 hidden         with the editor in a background tab
+//   npm run bench -- 1 realtime        the slow way
+//
+// A 30-second recording of a busy 1080p screen is repeated until it is long enough.
+// This needs about 8 GB of free disk space per hour of video.
+
 import os from 'node:os';
-import { launch, startRecording, stopRecording, recordings, files, inspect, openEditor, sleep } from '../helpers/browser.mjs';
+import { launchChrome, sleep } from '../helpers/chrome.mjs';
+import {
+  getNewestRecording,
+  goTo,
+  openEditor,
+  openRecorder,
+  REMOVE_SOUND_ENCODER,
+  startRecording,
+  stopRecording,
+} from '../helpers/extension.mjs';
 
-const args = process.argv.slice(2), realtime = args.includes('realtime'), hidden = args.includes('hidden'), lengths = args.map(Number).filter(Boolean);
-const before = `${realtime ? 'delete window.AudioEncoder;' : ''} if (navigator.mediaDevices) { const real = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getDisplayMedia = async x => {
-  const c = document.createElement('canvas'), g = c.getContext('2d', { alpha: false }), n = document.createElement('canvas'); c.width = 1920; c.height = 1080; n.width = 480; n.height = 270;
-  const ng = n.getContext('2d'), px = ng.createImageData(480, 270); for (let i = 0; i < px.data.length; i++) px.data[i] = i % 4 === 3 ? 255 : Math.random() * 255; ng.putImageData(px, 0, 0);
-  setInterval(() => { const t = performance.now() / 20; for (let y = 0; y < 5; y++) for (let x = 0; x < 5; x++) g.drawImage(n, x * 480 - t * (y + 1) % 480, y * 270 - t % 270); }, 30);
-  return new MediaStream([...c.captureStream(30).getVideoTracks(), ...(await real(x)).getAudioTracks()]); }; }`;
+const MAX_EXPORT_TIME = 3 * 60 * 60 * 1000; // milliseconds
+const TRIM_SECONDS = 1.3; // cut from both ends; not at a key frame, so a bit is re-encoded
 
-const cleanup = [], t = { after: f => cleanup.push(f) };
-try {
-  const b = await launch(t, { before }), p = await b.recorder();
-  await startRecording(p); await sleep(31000); await stopRecording(p);
-  const [clip] = await recordings(p);
-  console.log(`${os.cpus()[0].model.trim()}, ${Math.round(os.totalmem() / 2 ** 30)} GB memory, ${await p.run(`return navigator.userAgent.match(/Chrome\\/[\\d]+/)[0]`)}`);
-  for (const minutes of lengths.length ? lengths : [20]) {
-    await p.run(`
-      const MB = await import('./vendor/mediabunny.js'), { getFile, writer, meta } = await import('./shared.js'), clip = ${JSON.stringify(clip)}, tracks = {};
-      let seg;
-      for (const [kind, file] of Object.entries(clip.tracks)) {
-        const input = new MB.Input({ source: new MB.BlobSource(await getFile(file)), formats: [MB.MP4] }), v = kind === 'main' ? await input.getPrimaryVideoTrack() : null, a = await input.getPrimaryAudioTrack();
-        const read = async tr => { const o = []; if (tr) for await (const x of new MB.EncodedPacketSink(tr).packets()) o.push(x); return o; };
-        const vp = await read(v), ap = await read(a); if (v) seg = vp.filter(x => x.type === 'key').at(-1).timestamp;
-        const w = writer(tracks[kind] = 'bench${minutes}.' + kind + '.mp4'), out = new MB.Output({ format: new MB.Mp4OutputFormat({ fastStart: false }), target: new MB.StreamTarget(new WritableStream({ write: c => w.writeAt(c.data.slice().buffer, c.position) }), { chunked: true, chunkSize: 4 << 20 }) });
-        const vs = v && new MB.EncodedVideoPacketSource('avc'), as = new MB.EncodedAudioPacketSource(a.codec); if (v) out.addVideoTrack(vs); out.addAudioTrack(as); await out.start();
-        const vc = v && { decoderConfig: await v.getDecoderConfig() }, ac = { decoderConfig: await a.getDecoderConfig() };
-        for (let at = 0; at < ${minutes * 60}; at += seg) {
-          for (const x of vp) if (x.timestamp < seg) await vs.add(x.clone({ timestamp: x.timestamp + at }), vc);
-          for (const x of ap) if (x.timestamp < seg) await as.add(x.clone({ timestamp: Math.max(0, x.timestamp) + at }), ac);
-        }
-        await out.finalize(); const bad = await w.close(); if (bad) throw new Error(bad); input.dispose();
+// Shares a 1920x1080 picture of moving noise, because a simple picture would make small files.
+const BUSY_SCREEN = `
+  if (location.pathname === '/recorder.html') {
+    const originalGetDisplayMedia = navigator.mediaDevices.getDisplayMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getDisplayMedia = async (options) => {
+      const noise = document.createElement('canvas');
+      noise.width = 480;
+      noise.height = 270;
+      const noiseContext = noise.getContext('2d');
+      const image = noiseContext.createImageData(480, 270);
+      for (let i = 0; i < image.data.length; i++) {
+        const isOpacity = i % 4 === 3;
+        image.data[i] = isOpacity ? 255 : Math.random() * 255;
       }
-      await meta.set({ ...clip, id: 'bench${minutes}', title: 'Bench', tracks });`);
-    const e = await openEditor(b, 'bench' + minutes), size = (await files(p))[`bench${minutes}.main.mp4`];
-    // Trim both ends off a key frame and mute one minute-long section (or less)
-    const seek = s => e.run(`const v = $('#v'); v.currentTime = ${s}; await new Promise(r => v.addEventListener('seeked', r, { once: true }));`), end = minutes * 60;
-    await seek(end * .3); await e.click('#muteBtn'); await seek(end * .3 + Math.min(60, end * .2)); await e.click('#muteBtn');
-    await seek(1.3); await e.click('#setIn'); await seek(end - 1.3); await e.click('#setOut');
-    const start = performance.now(); await e.click('#export'); if (hidden) await p.front();
-    const seen = await e.run(`return document.visibilityState`);
-    await e.until(`/^(Done|Export failed)/.test($('#prog').textContent)`, 'the export', 3 * 3600e3);
-    const took = (performance.now() - start) / 1000, how = await e.run(`return $('#prog').dataset.how`), [x] = (await recordings(p)), out = (await files(p))[x.tracks.main];
-    const played = await p.run(`const { getFile } = await import('./shared.js'), v = document.createElement('video'); v.src = URL.createObjectURL(await getFile('${x.tracks.main}')); await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = no; }); v.currentTime = v.duration * .9; await new Promise(r => v.onseeked = r); return v.duration;`);
-    console.log(`${minutes} min, ${(size / 1e9).toFixed(2)} GB in, ${(out / 1e9).toFixed(2)} GB out: ${how} export (${seen} tab) took ${took.toFixed(1)}s, ${((end - 2.6) / took).toFixed(1)}x real time, result plays for ${played.toFixed(1)}s. ${await e.text('#prog')}`);
-    await e.close(); await p.run(`window.confirm = () => true; const { removeFiles, meta } = await import('./shared.js'); for (const m of [${JSON.stringify(x)}, { id: 'bench${minutes}', tracks: { a: 'bench${minutes}.main.mp4', b: 'bench${minutes}.mic.mp4', c: 'bench${minutes}.sys.mp4' } }]) { await removeFiles(Object.values(m.tracks)); await meta.del(m.id); }`);
+      noiseContext.putImageData(image, 0, 0);
+
+      const canvas = document.createElement('canvas');
+      canvas.width = 1920;
+      canvas.height = 1080;
+      const context = canvas.getContext('2d', { alpha: false });
+      setInterval(() => {
+        const shift = performance.now() / 20;
+        for (let row = 0; row < 5; row++) {
+          for (let column = 0; column < 5; column++) {
+            const x = column * 480 - ((shift * (row + 1)) % 480);
+            const y = row * 270 - (shift % 270);
+            context.drawImage(noise, x, y);
+          }
+        }
+      }, 30);
+
+      const realScreen = await originalGetDisplayMedia(options);
+      return new MediaStream([
+        ...canvas.captureStream(30).getVideoTracks(),
+        ...realScreen.getAudioTracks(),
+      ]);
+    };
+  }`;
+
+function readArguments() {
+  const words = process.argv.slice(2);
+  const lengths = [];
+  for (const word of words) {
+    if (Number(word) > 0) {
+      lengths.push(Number(word));
+    }
   }
-} finally { for (const f of cleanup) await f(); }
-process.exit();
+  if (lengths.length === 0) {
+    lengths.push(20);
+  }
+  return { lengths, isHidden: words.includes('hidden'), isRealTime: words.includes('realtime') };
+}
+
+// Creates a long recording by repeating a short one. Returns its details.
+function repeatRecording(page, recording, minutes) {
+  return page.run(`
+    const media = await import('/vendor/mediabunny.js');
+    const { createFileWriter } = await import('/util/file-writer.js');
+    const { getFile, getTrackFileName } = await import('/util/files.js');
+    const { saveRecording } = await import('/util/recordings.js');
+    const recording = ${JSON.stringify(recording)};
+    const totalSeconds = ${minutes * 60};
+    const id = 'bench' + Date.now();
+    const tracks = {};
+    let repeatEvery = 0; // seconds; the video can only be repeated from a key frame
+
+    async function readPackets(track) {
+      const packets = [];
+      for await (const packet of new media.EncodedPacketSink(track).packets()) {
+        packets.push(packet);
+      }
+      return packets;
+    }
+
+    async function addPackets(source, packets, startTime, decoderConfig) {
+      for (const packet of packets) {
+        if (packet.timestamp < repeatEvery) {
+          const timestamp = Math.max(0, packet.timestamp) + startTime;
+          await source.add(packet.clone({ timestamp }), { decoderConfig });
+        }
+      }
+    }
+
+    for (const trackName of ['main', 'mic', 'sys']) {
+      const file = await getFile(recording.tracks[trackName]);
+      const input = new media.Input({ source: new media.BlobSource(file), formats: [media.MP4] });
+      const videoTrack = await input.getPrimaryVideoTrack();
+      const audioTrack = await input.getPrimaryAudioTrack();
+      tracks[trackName] = getTrackFileName(id, trackName);
+      const writer = createFileWriter(tracks[trackName], () => {});
+      const stream = new WritableStream({
+        write: (chunk) => writer.writeAt(chunk.data.slice().buffer, chunk.position),
+      });
+      const output = new media.Output({
+        format: new media.Mp4OutputFormat({ fastStart: false }),
+        target: new media.StreamTarget(stream, { chunked: true, chunkSize: 4194304 }),
+      });
+
+      let videoSource = null;
+      let videoPackets = [];
+      let videoConfig = null;
+      if (videoTrack !== null) {
+        videoSource = new media.EncodedVideoPacketSource('avc');
+        videoPackets = await readPackets(videoTrack);
+        videoConfig = await videoTrack.getDecoderConfig();
+        output.addVideoTrack(videoSource);
+        for (const packet of videoPackets) {
+          if (packet.type === 'key') {
+            repeatEvery = packet.timestamp;
+          }
+        }
+      }
+      const audioSource = new media.EncodedAudioPacketSource(audioTrack.codec);
+      const audioPackets = await readPackets(audioTrack);
+      const audioConfig = await audioTrack.getDecoderConfig();
+      output.addAudioTrack(audioSource);
+      await output.start();
+
+      for (let startTime = 0; startTime < totalSeconds; startTime += repeatEvery) {
+        await addPackets(videoSource, videoPackets, startTime, videoConfig);
+        await addPackets(audioSource, audioPackets, startTime, audioConfig);
+      }
+      await output.finalize();
+      const error = await writer.close();
+      if (error !== null) {
+        throw new Error(error);
+      }
+      input.dispose();
+    }
+
+    const longRecording = { ...recording, id, title: 'Benchmark', created: Date.now(), tracks };
+    await saveRecording(longRecording);
+    return longRecording;
+  `);
+}
+
+function getSizeInGigabytes(page, recording) {
+  return page.run(`
+    const { getFile } = await import('/util/files.js');
+    const file = await getFile('${recording.tracks.main}');
+    return (file.size / 1e9).toFixed(2);
+  `);
+}
+
+function deleteFromLibrary(page, recording) {
+  return page.run(`
+    const { deleteRecording } = await import('/util/recordings.js');
+    await deleteRecording(${JSON.stringify(recording)});
+  `);
+}
+
+async function measureExport(chrome, recorder, shortRecording, minutes, isHidden) {
+  const recording = await repeatRecording(recorder, shortRecording, minutes);
+  const editor = await openEditor(chrome, recording);
+  const end = minutes * 60;
+
+  // Mute a minute of voice (or less in a short recording) and trim both ends.
+  const muteStart = end * 0.3;
+  await goTo(editor, muteStart);
+  await editor.click('#muteBtn');
+  await goTo(editor, muteStart + Math.min(60, end * 0.2));
+  await editor.click('#muteBtn');
+  await goTo(editor, TRIM_SECONDS);
+  await editor.click('#setIn');
+  await goTo(editor, end - TRIM_SECONDS);
+  await editor.click('#setOut');
+
+  const startTime = performance.now();
+  await editor.click('#export');
+  if (isHidden) {
+    await recorder.bringToFront();
+  }
+  const tabState = await editor.run('return document.visibilityState');
+  const isFinished = `/^(Done|Export failed)/.test(find('#prog').textContent)`;
+  await editor.waitUntil(isFinished, 'the export to finish', MAX_EXPORT_TIME);
+  const seconds = (performance.now() - startTime) / 1000;
+
+  const message = await editor.getText('#prog');
+  if (!message.startsWith('Done')) {
+    throw new Error(message);
+  }
+  const method = await editor.run(`return find('#prog').dataset.how`);
+  const exported = await getNewestRecording(recorder);
+  const speed = (end - 2 * TRIM_SECONDS) / seconds;
+  const inputSize = await getSizeInGigabytes(recorder, recording);
+  const outputSize = await getSizeInGigabytes(recorder, exported);
+  console.log(
+    `${minutes} min, ${inputSize} GB in, ${outputSize} GB out: ${method} export (${tabState} tab) ` +
+      `took ${seconds.toFixed(1)}s, ${speed.toFixed(1)}x real time`,
+  );
+
+  await editor.close();
+  await deleteFromLibrary(recorder, recording);
+  await deleteFromLibrary(recorder, exported);
+}
+
+const { lengths, isHidden, isRealTime } = readArguments();
+const cleanUpSteps = [];
+const benchmark = { after: (step) => cleanUpSteps.push(step) }; // launchChrome expects a test
+try {
+  const pageSetup = isRealTime ? REMOVE_SOUND_ENCODER + BUSY_SCREEN : BUSY_SCREEN;
+  const chrome = await launchChrome(benchmark, { pageSetup });
+  const recorder = await openRecorder(chrome);
+  await startRecording(recorder);
+  await sleep(31000);
+  await stopRecording(recorder);
+  const shortRecording = await getNewestRecording(recorder);
+
+  const chromeVersion = await recorder.run(`return navigator.userAgent.match(/Chrome.\\d+/)[0]`);
+  const memory = Math.round(os.totalmem() / 1024 ** 3);
+  console.log(`${os.cpus()[0].model.trim()}, ${memory} GB memory, ${chromeVersion}`);
+  for (const minutes of lengths) {
+    await measureExport(chrome, recorder, shortRecording, minutes, isHidden);
+  }
+} finally {
+  for (const step of cleanUpSteps) {
+    await step();
+  }
+}
