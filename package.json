@@ -3,7 +3,9 @@
   "version": "0.2.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.7" },
+  "engines": {
+    "node": ">=22.7"
+  },
   "scripts": {
     "test": "npm run test:unit && npm run test:e2e",
     "bench": "node tests/bench/export.mjs",
